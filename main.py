@@ -8,6 +8,8 @@ from tkinter import font as tkfont
 import json
 import re
 
+APP_VERSION = "v2.3"
+
 from app_settings import (
     AppSettings,
     SCREEN_TRANSLATE_FONT_OFFSET_MAX,
@@ -324,6 +326,200 @@ def deepseek(
     
     return full_content, sikao_content
 
+class CleanSelect(tk.Frame):
+    def __init__(self, parent, variable, values, colors, font):
+        super().__init__(
+            parent,
+            bg=colors["white"],
+            highlightthickness=1,
+            highlightbackground=colors["line"],
+            highlightcolor=colors["accent"],
+            takefocus=1,
+        )
+        self.variable = variable
+        self.values = list(values)
+        self.colors = colors
+        self.font = font
+        self.popup = None
+        self.columnconfigure(0, weight=1)
+
+        self.value_label = tk.Label(
+            self,
+            textvariable=variable,
+            bg=colors["white"],
+            fg=colors["ink"],
+            font=font,
+            anchor="w",
+            padx=8,
+            pady=6,
+        )
+        self.value_label.grid(row=0, column=0, sticky="ew")
+
+        self.arrow_label = tk.Label(
+            self,
+            text="⌄",
+            bg=colors["white"],
+            fg=colors["accent"],
+            font=("Microsoft YaHei UI", 11, "bold"),
+            width=2,
+        )
+        self.arrow_label.grid(row=0, column=1, sticky="ns")
+
+        for widget in (self, self.value_label, self.arrow_label):
+            widget.bind("<Button-1>", self.open_popup)
+        self.bind("<Return>", self.open_popup)
+        self.bind("<space>", self.open_popup)
+        self.bind("<Down>", self.open_popup)
+
+    def open_popup(self, _event=None):
+        if self.popup and self.popup.winfo_exists():
+            self.close_popup()
+            return "break"
+
+        visible_rows = min(10, len(self.values))
+        self.popup = tk.Toplevel(self)
+        self.popup.overrideredirect(True)
+        self.popup.configure(bg=self.colors["line"])
+        self.popup.geometry(
+            f"{self.winfo_width()}x{visible_rows * 24 + 2}+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height() + 2}"
+        )
+
+        listbox = tk.Listbox(
+            self.popup,
+            activestyle="none",
+            bd=0,
+            bg=self.colors["white"],
+            exportselection=False,
+            fg=self.colors["ink"],
+            font=self.font,
+            height=visible_rows,
+            highlightbackground=self.colors["line"],
+            highlightcolor=self.colors["accent"],
+            highlightthickness=1,
+            relief=tk.FLAT,
+            selectbackground=self.colors["accent_soft"],
+            selectforeground=self.colors["ink"],
+        )
+        listbox.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+        for value in self.values:
+            listbox.insert(tk.END, value)
+
+        current_value = self.variable.get()
+        if current_value in self.values:
+            current_index = self.values.index(current_value)
+            listbox.selection_set(current_index)
+            listbox.see(current_index)
+            listbox.activate(current_index)
+
+        listbox.bind("<ButtonRelease-1>", lambda _event: self.choose_value(listbox))
+        listbox.bind("<Return>", lambda _event: self.choose_value(listbox))
+        listbox.bind("<Escape>", lambda _event: self.close_popup())
+        listbox.bind("<MouseWheel>", lambda event: self.scroll_list(listbox, event))
+        self.popup.bind("<FocusOut>", lambda _event: self.close_popup())
+        self.popup.after_idle(listbox.focus_set)
+        return "break"
+
+    def choose_value(self, listbox):
+        selection = listbox.curselection()
+        if selection:
+            self.variable.set(self.values[selection[0]])
+        self.close_popup()
+        return "break"
+
+    def scroll_list(self, listbox, event):
+        listbox.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"
+
+    def close_popup(self):
+        if self.popup and self.popup.winfo_exists():
+            self.popup.destroy()
+        self.popup = None
+        return "break"
+
+
+class CleanNumberInput(tk.Frame):
+    def __init__(self, parent, variable, min_value, max_value, colors, font, command=None):
+        super().__init__(
+            parent,
+            bg=colors["white"],
+            highlightthickness=1,
+            highlightbackground=colors["line"],
+            highlightcolor=colors["accent"],
+            takefocus=0,
+        )
+        self.variable = variable
+        self.min_value = min_value
+        self.max_value = max_value
+        self.colors = colors
+        self.command = command
+        self.columnconfigure(1, weight=1)
+
+        self.minus_button = self._build_step_button("−", self.decrease)
+        self.minus_button.grid(row=0, column=0, sticky="ns")
+
+        self.entry = tk.Entry(
+            self,
+            bd=0,
+            bg=colors["white"],
+            fg=colors["ink"],
+            font=font,
+            insertbackground=colors["accent"],
+            justify="center",
+            relief=tk.FLAT,
+            textvariable=variable,
+            width=4,
+        )
+        self.entry.grid(row=0, column=1, sticky="ew", padx=(2, 2), ipady=6)
+        self.entry.bind("<Return>", self.commit)
+        self.entry.bind("<FocusOut>", self.commit)
+        self.entry.bind("<Up>", self.increase)
+        self.entry.bind("<Down>", self.decrease)
+
+        self.plus_button = self._build_step_button("+", self.increase)
+        self.plus_button.grid(row=0, column=2, sticky="ns")
+
+    def _build_step_button(self, text, command):
+        button = tk.Label(
+            self,
+            text=text,
+            bg=self.colors["accent_soft"],
+            fg=self.colors["accent"],
+            font=("Microsoft YaHei UI", 10, "bold"),
+            width=3,
+            cursor="hand2",
+        )
+        button.bind("<Button-1>", command)
+        button.bind("<Enter>", lambda event: event.widget.config(bg="#DBEAFE"))
+        button.bind("<Leave>", lambda event: event.widget.config(bg=self.colors["accent_soft"]))
+        return button
+
+    def _read_value(self):
+        try:
+            return int(self.variable.get().strip())
+        except ValueError:
+            return 0
+
+    def _write_value(self, value):
+        value = max(self.min_value, min(self.max_value, value))
+        self.variable.set(str(value))
+        if self.command:
+            self.command()
+
+    def increase(self, _event=None):
+        self._write_value(self._read_value() + 1)
+        return "break"
+
+    def decrease(self, _event=None):
+        self._write_value(self._read_value() - 1)
+        return "break"
+
+    def commit(self, _event=None):
+        if self.command:
+            self.command()
+        return "break"
+
+
 class TranslatorApp:
     def __init__(self, root):
         # 应用主题
@@ -335,336 +531,9 @@ class TranslatorApp:
         self.hotkey_manager = None
         self.screen_translator = None
         
-        # 设置应用图标
-        self.root.title("AI翻译助手")
-        self.root.geometry("850x1050")
-        
-        # 设置渐变背景色
-        self.bg_color1 = "#f5f7fa"  # 浅灰白色
-        self.bg_color2 = "#6c5ce7"  # 紫色
-        self.root.configure(bg=self.bg_color1)
-        
-        # 设置窗口大小固定，不可调整
-        # self.root.resizable(False, False)
-        
-        # 加载和设置图标
-        try:
-            # 尝试加载ICO格式图标
-            icon_path = resource_path("app_icon.ico")
-            if os.path.exists(icon_path):
-                self.root.iconbitmap(icon_path)
-            
-            # 加载SVG图标作为标题图标
-            svg_path = resource_path("translate_icon.svg")
-            if os.path.exists(svg_path):
-                # 这里我们不直接使用SVG，而是在界面中显示它
-                pass
-        except Exception as e:
-            logging.warning(f"加载图标失败: {str(e)}")
-            pass
-        
-        # 创建自定义字体
-        self.title_font = tkfont.Font(family="Microsoft YaHei UI", size=22, weight="bold")
-        self.normal_font = tkfont.Font(family="Microsoft YaHei UI", size=10)
-        self.button_font = tkfont.Font(family="Microsoft YaHei UI", size=11, weight="bold")
-        
-        # 自定义样式 - 现代化风格
-        self.style.configure("TFrame", background=self.bg_color1)
-        self.style.configure("TLabel", background=self.bg_color1, foreground="#333333", font=self.normal_font)
-        self.style.configure("TLabelframe", background=self.bg_color1)
-        self.style.configure("TLabelframe.Label", font=("Microsoft YaHei UI", 11, "bold"), background=self.bg_color1, foreground="#333333")
-        
-        # 按钮样式 - 渐变效果
-        self.style.configure("Accent.TButton", font=self.button_font, padding=8, background="#6c5ce7")
-        self.style.map("Accent.TButton",
-                     foreground=[("pressed", "#AAAAAA"), ("active", "#AAAAAA"), ("!disabled", "#333333")], # 将正常状态下的文字颜色改为深灰色
-                     background=[("pressed", "#5549c0"), ("active", "#6c5ce7"), ("!disabled", "#6c5ce7")])
-        
-        # 次要按钮样式 (例如，灰色或浅色)
-        self.style.configure("Secondary.TButton", font=self.button_font, padding=8, background="#dcdde1") # 浅灰色背景
-        self.style.map("Secondary.TButton",
-                     foreground=[("pressed", "#2f3542"), ("active", "#2f3542"), ("!disabled", "#2f3542")], # 深灰色文字
-                     background=[("pressed", "#b2bec3"), ("active", "#dfe6e9"), ("!disabled", "#dcdde1")]) # 不同状态下的背景色
-        
-        # 标题样式
-        self.style.configure("Title.TLabel", font=self.title_font, background=self.bg_color1, foreground="#6c5ce7")
-        
-        # 创建主框架 - 添加圆角和阴影效果
-        main_frame = ttk.Frame(root, padding="25")
-        main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
-        
-        # 创建标题框架 - 带有渐变效果
-        title_frame = ttk.Frame(main_frame)
-        title_frame.pack(fill=tk.X, pady=(0, 15))
-        
-        # 标题 - 添加图标和动画效果
-        title_label = ttk.Label(title_frame, text="AI 智能翻译助手", style="Title.TLabel")
-        title_label.pack(side=tk.LEFT, pady=10)
-        
-        # 添加版本标签
-        version_label = ttk.Label(title_frame, text="v2.2", background=self.bg_color1, foreground="#666666", font=("Microsoft YaHei UI", 10))
-        version_label.pack(side=tk.RIGHT, pady=10, padx=5)
-        
-        # 控制区域框架 - 现代化卡片式设计
-        control_frame = ttk.Frame(main_frame)
-        control_frame.pack(fill=tk.X, pady=15)
-        
-        # 模型选择区域 - 添加图标和提示
-        model_frame = ttk.LabelFrame(control_frame, text="翻译模型")
-        model_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10), pady=5, anchor=tk.N)
-        
-        # 自定义下拉菜单样式
-        self.style.configure("TCombobox", fieldbackground="#ffffff", foreground="#333333", 
-                           arrowcolor="#333333", selectbackground='#a29bfe', selectforeground='white')
-        # 移除奇怪的紫色背景设置，确保下拉箭头颜色可见
-        
-        self.model_var = tk.StringVar(value="gpt-4o")
-        self.model_combo = ttk.Combobox(model_frame, textvariable=self.model_var, state="readonly", width=15, 
-                                       font=("Microsoft YaHei UI", 10))
-        self.model_combo["values"] = ("gpt-4", "gpt-4o", "gpt-4o-mini", "deepseek-r1", "deepseek-v3")
-        self.model_combo.pack(padx=15, pady=12, fill=tk.X)
-        self.model_combo.current(1)
-        
-        # 添加模型说明标签
-        model_desc = ttk.Label(model_frame, text="选择翻译引擎", foreground="#666666", font=("Microsoft YaHei UI", 9))
-        model_desc.pack(padx=15, pady=(0, 10), anchor=tk.W)
-        
-        # 源语言选择区域 - 添加图标和提示
-        source_language_frame = ttk.LabelFrame(control_frame, text="源语言")
-        source_language_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10, pady=5, anchor=tk.N)
-        
-        self.source_language_var = tk.StringVar(value="自动检测")
-        self.source_language_combo = ttk.Combobox(source_language_frame, textvariable=self.source_language_var, state="readonly", width=15,
-                                          font=("Microsoft YaHei UI", 10))
-        self.source_language_combo["values"] = tuple(LANGUAGE_MAP.keys())
-        self.source_language_combo.pack(padx=15, pady=12, fill=tk.X)
-        self.source_language_combo.current(0)
-        
-        # 添加源语言说明标签
-        source_lang_desc = ttk.Label(source_language_frame, text="选择源语言或自动检测", foreground="#666666", font=("Microsoft YaHei UI", 9))
-        source_lang_desc.pack(padx=15, pady=(0, 10), anchor=tk.W)
-        
-        # 目标语言选择区域 - 添加图标和提示
-        language_frame = ttk.LabelFrame(control_frame, text="目标语言")
-        language_frame.pack(side=tk.RIGHT, fill=tk.X, expand=True, padx=(10, 0), pady=5, anchor=tk.N)
-        
-        self.language_var = tk.StringVar(value="中文（简体）")
-        self.language_combo = ttk.Combobox(language_frame, textvariable=self.language_var, state="readonly", width=15,
-                                          font=("Microsoft YaHei UI", 10))
-        # 过滤掉"自动检测"选项，因为目标语言不需要自动检测
-        target_languages = [lang for lang in LANGUAGE_MAP.keys() if lang != "自动检测"]
-        self.language_combo["values"] = tuple(target_languages)
-        self.language_combo.pack(padx=15, pady=12, fill=tk.X)
-        self.language_combo.current(0)
-        
-        # 添加目标语言说明标签
-        lang_desc = ttk.Label(language_frame, text="选择目标翻译语言", foreground="#666666", font=("Microsoft YaHei UI", 9))
-        lang_desc.pack(padx=15, pady=(0, 10), anchor=tk.W)
-        
-        # 截图翻译设置区域
-        screen_translate_frame = ttk.LabelFrame(main_frame, text="截图翻译")
-        screen_translate_frame.pack(fill=tk.X, pady=(0, 15))
-        screen_translate_frame.columnconfigure(2, weight=1)
-
-        self.screen_translate_enabled_var = tk.BooleanVar(value=self.app_settings.screen_translate_enabled)
-        self.screen_translate_hotkey_var = tk.StringVar(value=self.app_settings.screen_translate_hotkey)
-        self.screen_translate_font_offset_var = tk.StringVar(
-            value=str(self.app_settings.screen_translate_font_size_offset)
-        )
-
-        self.screen_translate_check = ttk.Checkbutton(
-            screen_translate_frame,
-            text="启用截图翻译",
-            variable=self.screen_translate_enabled_var,
-            command=self.on_screen_translate_setting_changed,
-        )
-        self.screen_translate_check.grid(row=0, column=0, padx=15, pady=12, sticky="w")
-
-        ttk.Label(screen_translate_frame, text="快捷键").grid(row=0, column=1, padx=(0, 8), pady=12, sticky="e")
-        self.screen_translate_hotkey_entry = ttk.Entry(
-            screen_translate_frame,
-            textvariable=self.screen_translate_hotkey_var,
-            width=18,
-            font=("Microsoft YaHei UI", 10),
-        )
-        self.screen_translate_hotkey_entry.grid(row=0, column=2, padx=(0, 8), pady=12, sticky="ew")
-
-        self.save_hotkey_button = ttk.Button(
-            screen_translate_frame,
-            text="保存设置",
-            command=self.on_screen_translate_setting_changed,
-            style="Secondary.TButton",
-        )
-        self.save_hotkey_button.grid(row=0, column=3, padx=(0, 8), pady=12)
-
-        self.start_screen_translate_button = ttk.Button(
-            screen_translate_frame,
-            text="立即截图翻译",
-            command=self.trigger_screen_translate,
-            style="Accent.TButton",
-        )
-        self.start_screen_translate_button.grid(row=0, column=4, padx=(0, 15), pady=12)
-
-        ttk.Label(screen_translate_frame, text="译文字号补偿").grid(
-            row=1,
-            column=0,
-            padx=15,
-            pady=(0, 10),
-            sticky="w",
-        )
-        self.screen_translate_font_offset_spin = ttk.Spinbox(
-            screen_translate_frame,
-            from_=SCREEN_TRANSLATE_FONT_OFFSET_MIN,
-            to=SCREEN_TRANSLATE_FONT_OFFSET_MAX,
-            increment=1,
-            textvariable=self.screen_translate_font_offset_var,
-            width=8,
-            command=self.on_screen_translate_setting_changed,
-        )
-        self.screen_translate_font_offset_spin.grid(row=1, column=1, padx=(0, 8), pady=(0, 10), sticky="w")
-        self.screen_translate_font_offset_spin.bind("<Return>", lambda _event: self.on_screen_translate_setting_changed())
-        self.screen_translate_font_offset_spin.bind("<FocusOut>", lambda _event: self.on_screen_translate_setting_changed())
-
-        font_offset_desc = ttk.Label(
-            screen_translate_frame,
-            text="自动识别原文字号后再加这个数；默认 +4，可填负数",
-            foreground="#666666",
-            font=("Microsoft YaHei UI", 9),
-        )
-        font_offset_desc.grid(row=1, column=2, columnspan=3, padx=(0, 15), pady=(0, 10), sticky="w")
-
-        screen_translate_desc = ttk.Label(
-            screen_translate_frame,
-            text="默认 Alt+D；先冻结当前画面，再拖选区域；Esc 退出",
-            foreground="#666666",
-            font=("Microsoft YaHei UI", 9),
-        )
-        screen_translate_desc.grid(row=2, column=0, columnspan=5, padx=15, pady=(0, 12), sticky="w")
-        
-        # 输入区域 - 添加圆角和阴影效果
-        input_frame = ttk.LabelFrame(main_frame, text="输入文本")
-        input_frame.pack(fill=tk.BOTH, expand=True, pady=15)
-        
-        # 自定义文本区域样式
-        self.input_text = scrolledtext.ScrolledText(
-            input_frame, 
-            wrap=tk.WORD, 
-            height=10, 
-            font=("Microsoft YaHei UI", 11),
-            bg="#ffffff",  # 白色背景
-            fg="#333333",  # 深色文字
-            insertbackground="#6c5ce7",  # 光标颜色
-            selectbackground="#a29bfe",  # 选中背景色
-            selectforeground="white",  # 选中文字颜色
-            borderwidth=1,
-            relief="solid",
-            padx=8,
-            pady=8
-        )
-        self.input_text.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
-        
-        # 按钮区域 - 使用 grid 布局
-        button_frame = ttk.Frame(main_frame)
-        button_frame.pack(fill=tk.X, pady=15)
-        button_frame.columnconfigure((0, 1, 2, 3), weight=1) # 让按钮平均分布
-        button_frame.columnconfigure(4, weight=0) # 帮助按钮靠右
-
-        # 翻译按钮 - 主要操作按钮
-        self.translate_button = ttk.Button(
-            button_frame, 
-            text="翻译", 
-            command=self.translate,
-            style="Accent.TButton"
-        )
-        self.translate_button.grid(row=0, column=0, padx=5, pady=5, sticky="ew")
-
-        # 清空按钮
-        self.clear_button = ttk.Button(
-            button_frame, 
-            text="清空", 
-            command=self.clear,
-            style="Secondary.TButton" # 应用次要样式
-        )
-        self.clear_button.grid(row=0, column=1, padx=5, pady=5, sticky="ew")
-
-        # 语言交换按钮
-        self.swap_button = ttk.Button(
-            button_frame,
-            text="交换语言",
-            command=self.swap_languages,
-            style="Secondary.TButton" # 应用次要样式
-        )
-        self.swap_button.grid(row=0, column=2, padx=5, pady=5, sticky="ew")
-
-        # 复制结果按钮
-        self.copy_button = ttk.Button(
-            button_frame,
-            text="复制结果",
-            command=self.copy_result,
-            style="Secondary.TButton" # 应用次要样式
-        )
-        self.copy_button.grid(row=0, column=3, padx=5, pady=5, sticky="ew")
-
-        # 添加帮助按钮 (靠右)
-        self.help_button = ttk.Button(
-            button_frame,
-            text="帮助",
-            command=self.show_help,
-            width=10 # 固定宽度可能更好
-        )
-        self.help_button.grid(row=0, column=4, padx=15, pady=5, sticky="e")
-        
-        # 输出区域 - 添加圆角和阴影效果
-        output_frame = ttk.LabelFrame(main_frame, text="翻译结果")
-        output_frame.pack(fill=tk.BOTH, expand=True, pady=15)
-        
-        # 自定义文本区域样式
-        self.output_text = scrolledtext.ScrolledText(
-            output_frame, 
-            wrap=tk.WORD, 
-            height=10, 
-            font=("Microsoft YaHei UI", 11),
-            bg="#ffffff",  # 白色背景
-            fg="#333333",  # 深色文字
-            insertbackground="#6c5ce7",  # 光标颜色
-            selectbackground="#a29bfe",  # 选中背景色
-            selectforeground="white",  # 选中文字颜色
-            borderwidth=1,
-            relief="solid",
-            padx=8,
-            pady=8
-        )
-        self.output_text.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
-        
-        # 状态栏 - 现代化设计
-        status_frame = ttk.Frame(main_frame)
-        status_frame.pack(fill=tk.X, side=tk.BOTTOM, pady=10)
-        
-        self.status_var = tk.StringVar()
-        self.status_var.set("就绪")
-        
-        # 添加状态图标
-        self.status_indicator = ttk.Label(
-            status_frame,
-            text="●",
-            foreground="#00b894",  # 绿色表示就绪
-            background=self.bg_color1,
-            font=("Microsoft YaHei UI", 12)
-        )
-        self.status_indicator.pack(side=tk.LEFT, padx=(0, 5))
-        
-        # 状态文本
-        status_bar = ttk.Label(
-            status_frame, 
-            textvariable=self.status_var, 
-            relief=tk.FLAT, 
-            anchor=tk.W,
-            font=("Microsoft YaHei UI", 9),
-            padding=(5, 2),
-            background=self.bg_color1,
-            foreground="#333333"  # 深色文字
-        )
-        status_bar.pack(fill=tk.X, side=tk.LEFT)
+        self._configure_window()
+        self._configure_design_system()
+        self._build_main_layout()
 
         self.screen_translator = ScreenTranslator(
             self.root,
@@ -678,15 +547,352 @@ class TranslatorApp:
         )
         self.apply_screen_translate_settings(initial=True)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def _configure_window(self):
+        self.colors = {
+            "shell": "#F6F8FC",
+            "canvas": "#F6F8FC",
+            "surface": "#FFFFFF",
+            "surface_alt": "#F8FAFF",
+            "accent_soft": "#EAF2FF",
+            "teal_soft": "#ECFEFF",
+            "ink": "#172033",
+            "muted": "#6B7280",
+            "line": "#D8E0EE",
+            "accent": "#2563EB",
+            "accent_dark": "#1D4ED8",
+            "ok": "#14B8A6",
+            "warn": "#D97706",
+            "danger": "#DC2626",
+            "white": "#FFFFFF",
+        }
+        self.bg_color1 = self.colors["canvas"]
+        self.bg_color2 = self.colors["accent"]
+        self.root.title(f"AI 翻译工作台 {APP_VERSION}")
+        self.root.geometry("900x1000")
+        self.root.minsize(980, 1000)
+        self.root.configure(bg=self.colors["shell"])
+
+        try:
+            icon_path = resource_path("app_icon.ico")
+            if os.path.exists(icon_path):
+                self.root.iconbitmap(icon_path)
+        except Exception as e:
+            logging.warning(f"加载图标失败: {str(e)}")
+
+    def _configure_design_system(self):
+        available_themes = set(self.style.theme_names())
+        if "clam" in available_themes:
+            self.style.theme_use("clam")
+
+        self.title_font = tkfont.Font(family="Bahnschrift SemiBold", size=26, weight="bold")
+        self.section_font = tkfont.Font(family="Microsoft YaHei UI", size=12, weight="bold")
+        self.normal_font = tkfont.Font(family="Microsoft YaHei UI", size=10)
+        self.caption_font = tkfont.Font(family="Microsoft YaHei UI", size=9)
+        self.button_font = tkfont.Font(family="Microsoft YaHei UI", size=10, weight="bold")
+        self.editor_font = tkfont.Font(family="Microsoft YaHei UI", size=11)
+        self.route_font = tkfont.Font(family="Consolas", size=10, weight="bold")
+
+        self.style.configure("TFrame", background=self.colors["canvas"])
+        self.style.configure("Shell.TFrame", background=self.colors["shell"])
+        self.style.configure("Workbench.TFrame", background=self.colors["canvas"])
+        self.style.configure("Hero.TFrame", background=self.colors["surface"])
+        self.style.configure("Card.TFrame", background=self.colors["surface"])
+        self.style.configure("Field.TFrame", background=self.colors["surface"])
+        self.style.configure("Status.TFrame", background=self.colors["surface"])
+
+        self.style.configure("TLabel", background=self.colors["canvas"], foreground=self.colors["ink"], font=self.normal_font)
+        self.style.configure("HeroTitle.TLabel", background=self.colors["surface"], foreground=self.colors["ink"], font=self.title_font)
+        self.style.configure("HeroSub.TLabel", background=self.colors["surface"], foreground=self.colors["muted"], font=self.normal_font)
+        self.style.configure("HeroMeta.TLabel", background=self.colors["accent_soft"], foreground=self.colors["accent"], font=self.route_font)
+        self.style.configure("FieldTitle.TLabel", background=self.colors["surface"], foreground=self.colors["ink"], font=self.section_font)
+        self.style.configure("Caption.TLabel", background=self.colors["surface"], foreground=self.colors["muted"], font=self.caption_font)
+        self.style.configure("CardHint.TLabel", background=self.colors["surface"], foreground=self.colors["muted"], font=self.caption_font)
+        self.style.configure("StatusDot.TLabel", background=self.colors["surface"], foreground=self.colors["ok"], font=("Microsoft YaHei UI", 13, "bold"))
+        self.style.configure("StatusText.TLabel", background=self.colors["surface"], foreground=self.colors["ink"], font=self.caption_font)
+        self.style.configure("Title.TLabel", background=self.colors["surface"], foreground=self.colors["accent"], font=self.title_font)
+
+        self.style.configure(
+            "Card.TLabelframe",
+            background=self.colors["surface"],
+            bordercolor=self.colors["line"],
+            relief="solid",
+        )
+        self.style.configure(
+            "Card.TLabelframe.Label",
+            background=self.colors["canvas"],
+            foreground=self.colors["ink"],
+            font=self.section_font,
+        )
+        self.style.configure(
+            "Editor.TLabelframe",
+            background=self.colors["surface"],
+            bordercolor=self.colors["line"],
+            relief="solid",
+        )
+        self.style.configure(
+            "Editor.TLabelframe.Label",
+            background=self.colors["canvas"],
+            foreground=self.colors["ink"],
+            font=self.section_font,
+        )
+
+        self.style.configure("TEntry", fieldbackground=self.colors["surface_alt"], foreground=self.colors["ink"], padding=5)
+        self.style.configure("TCheckbutton", background=self.colors["surface"], foreground=self.colors["ink"], font=self.normal_font)
+
+        self.style.configure("Accent.TButton", font=self.button_font, padding=(16, 10), background=self.colors["accent"], foreground=self.colors["white"])
+        self.style.map(
+            "Accent.TButton",
+            foreground=[("disabled", "#D1D5DB"), ("!disabled", self.colors["white"])],
+            background=[("pressed", self.colors["accent_dark"]), ("active", "#2563EB"), ("disabled", "#94A3B8"), ("!disabled", self.colors["accent"])],
+        )
+        self.style.configure("Secondary.TButton", font=self.button_font, padding=(14, 10), background=self.colors["surface_alt"], foreground=self.colors["ink"])
+        self.style.map(
+            "Secondary.TButton",
+            background=[("pressed", "#DDE8F8"), ("active", self.colors["accent_soft"]), ("!disabled", self.colors["surface_alt"])],
+            foreground=[("!disabled", self.colors["ink"])],
+        )
+        self.style.configure("Ghost.TButton", font=self.button_font, padding=(12, 10), background=self.colors["surface"], foreground=self.colors["muted"])
+
+    def _build_main_layout(self):
+        shell = ttk.Frame(self.root, style="Shell.TFrame", padding=(22, 22, 22, 20))
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        main_frame = ttk.Frame(shell, style="Workbench.TFrame", padding=(24, 20, 24, 16))
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        self._build_hero(main_frame)
+        self._build_translation_controls(main_frame)
+        self._build_screen_translate_panel(main_frame)
+        self._build_editor_area(main_frame)
+        self._build_action_bar(main_frame)
+        self._build_status_bar(main_frame)
+
+    def _build_hero(self, parent):
+        hero = ttk.Frame(parent, style="Hero.TFrame", padding=(18, 14, 18, 16))
+        hero.pack(fill=tk.X, pady=(0, 16))
+        hero.columnconfigure(0, weight=1)
+
+        stripe = tk.Canvas(hero, height=5, bg=self.colors["surface"], highlightthickness=0)
+        stripe.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
+
+        def paint_stripe(_event=None):
+            width = max(stripe.winfo_width(), 1)
+            stripe.delete("stripe")
+            stripe.create_rectangle(0, 0, int(width * 0.58), 5, fill=self.colors["accent"], outline="", tags="stripe")
+            stripe.create_rectangle(int(width * 0.58), 0, int(width * 0.78), 5, fill=self.colors["ok"], outline="", tags="stripe")
+            stripe.create_rectangle(int(width * 0.78), 0, width, 5, fill="#93C5FD", outline="", tags="stripe")
+
+        stripe.bind("<Configure>", paint_stripe)
+
+        ttk.Label(hero, text="AI 翻译工作台", style="HeroTitle.TLabel").grid(row=1, column=0, sticky="sw")
+        ttk.Label(
+            hero,
+            text="文本翻译、截图取词、译文输出在同一条处理线上完成。",
+            style="HeroSub.TLabel",
+        ).grid(row=2, column=0, sticky="nw", pady=(6, 0))
+
+        self.route_var = tk.StringVar(value="AUTO  →  中文（简体）")
+        ttk.Label(hero, textvariable=self.route_var, style="HeroMeta.TLabel", padding=(10, 5)).grid(row=1, column=1, sticky="ne")
+        ttk.Label(hero, text=f"{APP_VERSION} / desktop", style="HeroSub.TLabel").grid(row=2, column=1, sticky="se", pady=(6, 0))
+
+    def _build_translation_controls(self, parent):
+        control_frame = ttk.LabelFrame(parent, text="翻译路径", style="Card.TLabelframe", padding=(16, 12, 16, 14))
+        control_frame.pack(fill=tk.X, pady=(0, 12))
+        control_frame.columnconfigure((0, 1, 2), weight=1, uniform="translation_fields")
+
+        self.model_var = tk.StringVar(value="gpt-4o")
+        self.source_language_var = tk.StringVar(value="自动检测")
+        self.language_var = tk.StringVar(value="中文（简体）")
+
+        self.model_combo = self._build_labeled_combo(
+            control_frame,
+            0,
+            "翻译模型",
+            self.model_var,
+            ("gpt-4", "gpt-4o", "gpt-4o-mini", "deepseek-r1", "deepseek-v3"),
+            "决定速度、成本和表达稳定性",
+            current_index=1,
+        )
+        self.source_language_combo = self._build_labeled_combo(
+            control_frame,
+            1,
+            "源语言",
+            self.source_language_var,
+            tuple(LANGUAGE_MAP.keys()),
+            "不确定时保持自动检测",
+            current_index=0,
+        )
+        target_languages = [lang for lang in LANGUAGE_MAP.keys() if lang != "自动检测"]
+        self.language_combo = self._build_labeled_combo(
+            control_frame,
+            2,
+            "目标语言",
+            self.language_var,
+            tuple(target_languages),
+            "译文最终输出语言",
+            current_index=0,
+        )
+
+        self.source_language_var.trace_add("write", self.update_language_route)
+        self.language_var.trace_add("write", self.update_language_route)
+        self.update_language_route()
+
+    def _build_labeled_combo(self, parent, column, label, variable, values, caption, current_index=0):
+        field = ttk.Frame(parent, style="Field.TFrame", padding=(12, 10, 12, 10))
+        field.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 10, 0 if column == 2 else 10))
+        field.columnconfigure(0, weight=1)
+
+        ttk.Label(field, text=label, style="FieldTitle.TLabel").grid(row=0, column=0, sticky="w")
+        select = CleanSelect(field, variable, values, self.colors, self.normal_font)
+        if values:
+            variable.set(values[current_index])
+        select.grid(row=1, column=0, sticky="ew", pady=(8, 6))
+        ttk.Label(field, text=caption, style="Caption.TLabel").grid(row=2, column=0, sticky="w")
+        return select
+
+    def _build_screen_translate_panel(self, parent):
+        screen_translate_frame = ttk.LabelFrame(parent, text="截图翻译浮层", style="Card.TLabelframe", padding=(16, 12, 16, 12))
+        screen_translate_frame.pack(fill=tk.X, pady=(0, 12))
+        screen_translate_frame.columnconfigure(2, weight=1)
+
+        self.screen_translate_enabled_var = tk.BooleanVar(value=self.app_settings.screen_translate_enabled)
+        self.screen_translate_hotkey_var = tk.StringVar(value=self.app_settings.screen_translate_hotkey)
+        self.screen_translate_font_offset_var = tk.StringVar(value=str(self.app_settings.screen_translate_font_size_offset))
+
+        self.screen_translate_check = ttk.Checkbutton(
+            screen_translate_frame,
+            text="启用屏幕取词",
+            variable=self.screen_translate_enabled_var,
+            command=self.on_screen_translate_setting_changed,
+        )
+        self.screen_translate_check.grid(row=0, column=0, padx=(0, 16), pady=(0, 8), sticky="w")
+
+        ttk.Label(screen_translate_frame, text="快捷键", style="CardHint.TLabel").grid(row=0, column=1, padx=(0, 8), pady=(0, 8), sticky="e")
+        self.screen_translate_hotkey_entry = ttk.Entry(
+            screen_translate_frame,
+            textvariable=self.screen_translate_hotkey_var,
+            width=18,
+            font=self.normal_font,
+        )
+        self.screen_translate_hotkey_entry.grid(row=0, column=2, padx=(0, 10), pady=(0, 8), sticky="ew")
+
+        self.save_hotkey_button = ttk.Button(
+            screen_translate_frame,
+            text="保存设置",
+            command=self.on_screen_translate_setting_changed,
+            style="Secondary.TButton",
+        )
+        self.save_hotkey_button.grid(row=0, column=3, padx=(0, 8), pady=(0, 8))
+
+        self.start_screen_translate_button = ttk.Button(
+            screen_translate_frame,
+            text="立即截图翻译",
+            command=self.trigger_screen_translate,
+            style="Accent.TButton",
+        )
+        self.start_screen_translate_button.grid(row=0, column=4, pady=(0, 8))
+
+        ttk.Label(screen_translate_frame, text="译文字号补偿", style="CardHint.TLabel").grid(row=1, column=0, padx=(0, 12), sticky="w")
+        self.screen_translate_font_offset_spin = CleanNumberInput(
+            screen_translate_frame,
+            self.screen_translate_font_offset_var,
+            SCREEN_TRANSLATE_FONT_OFFSET_MIN,
+            SCREEN_TRANSLATE_FONT_OFFSET_MAX,
+            self.colors,
+            self.normal_font,
+            command=self.on_screen_translate_setting_changed,
+        )
+        self.screen_translate_font_offset_spin.grid(row=1, column=1, padx=(0, 8), sticky="w")
+
+        ttk.Label(
+            screen_translate_frame,
+            text="默认 Alt+D；先冻结画面，再拖选区域；Esc 退出。字号补偿支持负数。",
+            style="CardHint.TLabel",
+        ).grid(row=1, column=2, columnspan=3, sticky="w")
+
+    def _build_editor_area(self, parent):
+        editor_frame = ttk.Frame(parent, style="Workbench.TFrame")
+        editor_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 12))
+        editor_frame.columnconfigure(0, weight=1, uniform="editor_columns")
+        editor_frame.columnconfigure(1, weight=1, uniform="editor_columns")
+        editor_frame.rowconfigure(0, weight=1)
+
+        input_frame = ttk.LabelFrame(editor_frame, text="原文输入", style="Editor.TLabelframe", padding=(12, 10, 12, 12))
+        input_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        output_frame = ttk.LabelFrame(editor_frame, text="译文输出", style="Editor.TLabelframe", padding=(12, 10, 12, 12))
+        output_frame.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+
+        self.input_text = self._build_text_panel(input_frame, bg=self.colors["surface"])
+        self.output_text = self._build_text_panel(output_frame, bg="#F8FBFF")
+
+    def _build_text_panel(self, parent, bg):
+        text = scrolledtext.ScrolledText(
+            parent,
+            wrap=tk.WORD,
+            height=13,
+            font=self.editor_font,
+            bg=bg,
+            fg=self.colors["ink"],
+            insertbackground=self.colors["accent"],
+            selectbackground="#BFDBFE",
+            selectforeground=self.colors["ink"],
+            borderwidth=0,
+            relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=self.colors["line"],
+            highlightcolor=self.colors["accent"],
+            padx=12,
+            pady=12,
+            undo=True,
+        )
+        text.pack(fill=tk.BOTH, expand=True)
+        return text
+
+    def _build_action_bar(self, parent):
+        button_frame = ttk.Frame(parent, style="Workbench.TFrame")
+        button_frame.pack(fill=tk.X, pady=(0, 12))
+        button_frame.columnconfigure(0, weight=2)
+        button_frame.columnconfigure((1, 2, 3, 4), weight=1)
+
+        self.translate_button = ttk.Button(button_frame, text="开始翻译", command=self.translate, style="Accent.TButton")
+        self.translate_button.grid(row=0, column=0, padx=(0, 8), sticky="ew")
+
+        self.clear_button = ttk.Button(button_frame, text="清空工作台", command=self.clear, style="Secondary.TButton")
+        self.clear_button.grid(row=0, column=1, padx=8, sticky="ew")
+
+        self.swap_button = ttk.Button(button_frame, text="交换语言", command=self.swap_languages, style="Secondary.TButton")
+        self.swap_button.grid(row=0, column=2, padx=8, sticky="ew")
+
+        self.copy_button = ttk.Button(button_frame, text="复制译文", command=self.copy_result, style="Secondary.TButton")
+        self.copy_button.grid(row=0, column=3, padx=8, sticky="ew")
+
+        self.help_button = ttk.Button(button_frame, text="使用说明", command=self.show_help, style="Ghost.TButton")
+        self.help_button.grid(row=0, column=4, padx=(8, 0), sticky="ew")
+
+    def _build_status_bar(self, parent):
+        status_frame = ttk.Frame(parent, style="Status.TFrame", padding=(12, 8, 12, 8))
+        status_frame.pack(fill=tk.X, side=tk.BOTTOM)
+
+        self.status_var = tk.StringVar(value="就绪")
+        self.status_indicator = ttk.Label(status_frame, text="●", style="StatusDot.TLabel")
+        self.status_indicator.pack(side=tk.LEFT, padx=(0, 8))
+
+        status_bar = ttk.Label(status_frame, textvariable=self.status_var, anchor=tk.W, style="StatusText.TLabel")
+        status_bar.pack(fill=tk.X, side=tk.LEFT, expand=True)
+
+    def update_language_route(self, *_args):
+        if hasattr(self, "route_var") and hasattr(self, "source_language_var") and hasattr(self, "language_var"):
+            self.route_var.set(f"{self.source_language_var.get()}  →  {self.language_var.get()}")
     
     def set_status(self, message, has_error=False, busy=False):
         self.status_var.set(message)
         if has_error:
-            color = "#ff7675"
+            color = self.colors["danger"]
         elif busy:
-            color = "#fdcb6e"
+            color = self.colors["warn"]
         else:
-            color = "#00b894"
+            color = self.colors["ok"]
         self.status_indicator.config(foreground=color)
 
     def get_screen_translate_context(self):
@@ -770,8 +976,7 @@ class TranslatorApp:
     def translate(self):
         input_text = self.input_text.get("1.0", tk.END).strip()
         if not input_text:
-            self.status_var.set("错误：请输入要翻译的文本")
-            self.status_indicator.config(foreground="#ff7675")  # 红色表示错误
+            self.set_status("请输入要翻译的文本", has_error=True)
             return
         
         selected_model = self.model_var.get()
@@ -780,8 +985,7 @@ class TranslatorApp:
         source_language = LANGUAGE_MAP[source_lang_display]
         target_language = LANGUAGE_MAP[target_lang_display]
 
-        self.status_indicator.config(foreground="#fdcb6e")
-        self.status_var.set(f"正在使用{selected_model}从{source_lang_display}翻译到{target_lang_display}...")
+        self.set_status(f"正在使用 {selected_model} 从 {source_lang_display} 翻译到 {target_lang_display}", busy=True)
         self.translate_button.config(state=tk.DISABLED)
         self.output_text.delete("1.0", tk.END)
         self.output_text.insert("1.0", "翻译中，请稍候...")
@@ -816,129 +1020,100 @@ class TranslatorApp:
         self.output_text.delete("1.0", tk.END)
         if translated_text:
             self.output_text.insert("1.0", translated_text)
-        self.status_var.set(status_text)
-        self.status_indicator.config(foreground="#ff7675" if has_error else "#00b894")
+        self.set_status(status_text, has_error=has_error)
         self.translate_button.config(state=tk.NORMAL)
     
     def clear(self):
-        # 添加简单的清空动画效果
         self.input_text.delete("1.0", tk.END)
         self.output_text.delete("1.0", tk.END)
-        self.status_var.set("已清空")
-        self.status_indicator.config(foreground="#00b894")  # 绿色表示就绪
+        self.set_status("工作台已清空")
     
     def swap_languages(self):
-        # 获取当前源语言和目标语言
         current_source = self.source_language_var.get()
         current_target = self.language_var.get()
         
-        # 如果源语言是"自动检测"，则不进行交换
         if current_source == "自动检测":
-            self.status_var.set("自动检测语言无法交换")
-            self.status_indicator.config(foreground="#ff7675")  # 红色表示错误
+            self.set_status("自动检测语言不能交换，请先指定源语言", has_error=True)
             return
         
-        # 交换语言
         self.source_language_var.set(current_target)
         self.language_var.set(current_source)
-        
-        # 更新状态
-        self.status_var.set(f"已交换语言: {current_target} ↔ {current_source}")
-        self.status_indicator.config(foreground="#00b894")  # 绿色表示成功
+        self.set_status(f"已交换语言：{current_target} ↔ {current_source}")
     
     def copy_result(self):
-        # 获取翻译结果
         result_text = self.output_text.get("1.0", tk.END).strip()
         
         if not result_text:
-            self.status_var.set("错误：没有可复制的翻译结果")
-            self.status_indicator.config(foreground="#ff7675")  # 红色表示错误
+            self.set_status("没有可复制的译文", has_error=True)
             return
         
-        # 复制到剪贴板
         self.root.clipboard_clear()
         self.root.clipboard_append(result_text)
-        
-        # 更新状态
-        self.status_var.set("翻译结果已复制到剪贴板")
-        self.status_indicator.config(foreground="#00b894")  # 绿色表示成功
+        self.set_status("译文已复制到剪贴板")
     
     def show_help(self):
-        # 创建帮助对话框
         help_window = tk.Toplevel(self.root)
-        help_window.title("使用帮助")
-        help_window.geometry("500x400")
-        help_window.configure(bg=self.bg_color1)
-        help_window.resizable(False, False)
+        help_window.title("使用说明")
+        help_window.geometry("620x520")
+        help_window.minsize(560, 460)
+        help_window.configure(bg=self.colors["shell"])
+        help_window.transient(self.root)
         
-        # 帮助内容
-        help_frame = ttk.Frame(help_window, padding=20)
-        help_frame.pack(fill=tk.BOTH, expand=True)
+        help_frame = ttk.Frame(help_window, style="Workbench.TFrame", padding=(22, 20, 22, 18))
+        help_frame.pack(fill=tk.BOTH, expand=True, padx=16, pady=16)
+        help_frame.rowconfigure(1, weight=1)
+        help_frame.columnconfigure(0, weight=1)
         
-        help_title = ttk.Label(help_frame, text="AI翻译助手使用指南", style="Title.TLabel")
-        help_title.pack(pady=(0, 20))
+        header = ttk.Frame(help_frame, style="Hero.TFrame", padding=(14, 12, 14, 12))
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text="翻译工作台速查", style="HeroTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(header, text="按路径选择语言，输入原文，输出区只保留译文。", style="HeroSub.TLabel").grid(row=1, column=0, sticky="w", pady=(6, 0))
         
         help_text = scrolledtext.ScrolledText(
             help_frame,
             wrap=tk.WORD,
-            font=("Microsoft YaHei UI", 10),
-            bg="#ffffff", # 改为白色背景，与主窗口文本框一致
-            fg="#333333", # 改为深灰色文字
-            height=15,
-            padx=10,
-            pady=10
+            font=self.normal_font,
+            bg=self.colors["surface"],
+            fg=self.colors["ink"],
+            insertbackground=self.colors["accent"],
+            selectbackground="#BFDBFE",
+            selectforeground=self.colors["ink"],
+            borderwidth=0,
+            relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=self.colors["line"],
+            padx=14,
+            pady=14,
         )
-        help_text.pack(fill=tk.BOTH, expand=True)
+        help_text.grid(row=1, column=0, sticky="nsew")
         
-        # 帮助内容
-        help_content = """使用说明：
+        help_content = """翻译路径
+- 模型决定响应速度和表达稳定性，默认 gpt-4o。
+- 源语言不确定时保持自动检测；需要使用交换语言时，先手动指定源语言。
+- 目标语言是最终输出语言。
 
-1. 选择翻译模型：
-   - gpt-4：标准模型，适合大多数翻译需求
-   - gpt-4o：优化模型，翻译质量更高
-   - gpt-4o-mini：轻量模型，速度更快
+文本翻译
+- 在左侧输入原文，点击“开始翻译”。
+- 右侧只显示译文，可直接点击“复制译文”。
+- “清空工作台”会同时清空原文和译文。
 
-2. 选择源语言：
-   - 自动检测：自动识别输入文本的语言
-   - 也可以手动选择源语言，提高翻译准确性
+截图翻译
+- 开启“屏幕取词”后，默认使用 Alt+D。
+- 触发后画面会冻结，拖选需要识别的区域。
+- 译文字号补偿会在 OCR 估算字号后叠加，支持负数。
+- 按 Esc 退出截图翻译。
 
-3. 选择目标语言：
-   - 支持中文、英文、日文、印尼语和西班牙语
-
-4. 在输入框中输入需要翻译的文本
-
-5. 点击"翻译"按钮开始翻译
-
-6. 翻译结果将显示在下方的结果框中
-
-7. 使用"清空"按钮可以清除输入和输出内容
-
-8. 截图翻译：
-   - 勾选"启用截图翻译"后，可使用默认快捷键 Alt+D
-   - 快捷键和译文字号补偿可在主界面修改并保存
-   - 触发后画面会冻结，拖动选择要翻译的区域
-   - 识别完成后会在原文字位置显示译文
-   - 按 Esc 可随时退出截图翻译
-
-注意事项：
-- 翻译过程需要网络连接
-- 截图翻译首次使用会加载 OCR 引擎，可能需要几秒
-- 较长文本的翻译可能需要更多时间
-- 如遇到翻译错误，请检查网络连接
-- 使用"交换语言"按钮可快速切换源语言和目标语言
-- 使用"复制结果"按钮可将翻译结果复制到剪贴板"""
+异常处理
+- 翻译需要网络连接。
+- 首次截图翻译会加载 OCR 引擎，等待几秒是正常行为。
+- 如果快捷键冲突，换一个组合键后保存。"""
         
         help_text.insert("1.0", help_content)
-        help_text.config(state="disabled")  # 设置为只读
+        help_text.config(state="disabled")
         
-        # 关闭按钮
-        close_button = ttk.Button(
-            help_frame,
-            text="关闭",
-            command=help_window.destroy,
-            style="Accent.TButton" # 帮助窗口的关闭按钮保持主要样式
-        )
-        close_button.pack(pady=15)
+        close_button = ttk.Button(help_frame, text="知道了", command=help_window.destroy, style="Accent.TButton")
+        close_button.grid(row=2, column=0, sticky="e", pady=(14, 0))
 
 def main():
     # 配置日志
