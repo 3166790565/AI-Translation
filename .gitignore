@@ -1,5 +1,5 @@
-dist/AI翻译.exe
-dist/main.exe
-main.spec
 app_icon.ico
 translate_icon.svg
+build/
+dist/
+__pycache__/

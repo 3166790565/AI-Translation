@@ -1,12 +1,9 @@
-import requests
 import logging
+import threading
 import tkinter as tk
-from tkinter import ttk, scrolledtext, PhotoImage
-import ttkthemes  # 需要安装: pip install ttkthemes
-import urllib.parse  # 添加URL编码模块
+from tkinter import ttk, scrolledtext
 import os
-from PIL import Image, ImageTk  # 需要安装: pip install pillow
-import time
+import sys
 from tkinter import font as tkfont
 import json
 
@@ -101,17 +98,22 @@ LANGUAGE_MAP = {
     "约鲁巴语": "Yoruba"
 }
 
+def resource_path(relative_path):
+    base_path = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_path, relative_path)
+
+
 def translate_text(text, model="gpt-4", target_language="Chinese (Simplified)", source_language="[Detect language automatically]"):
-    # 对输入文本进行URL编码
-    # encoded_text = urllib.parse.quote(text)
     if "deepseek" in model:
         # 调用deepl翻译
-        result,sikao = deepseek(model,text,target_language, source_language)
+        result, _sikao = deepseek(model,text,target_language, source_language)
         if "r1" in model:
             #data = f"思考：\n{sikao}\n\n回答：\n{result}"
             return result
         else:
             return result
+
+    import requests
     
     url = "https://gateway.api.airapps.co/aa_service=server5/aa_apikey=5N3NR9SDGLS7VLUWSEN9J30P//v3/proxy/open-ai/v1/chat/completions"
     headers = {
@@ -135,7 +137,7 @@ def translate_text(text, model="gpt-4", target_language="Chinese (Simplified)", 
     }
 
     try:
-        res = requests.post(url, headers=headers, json=data)
+        res = requests.post(url, headers=headers, json=data, timeout=60)
         res.encoding = 'utf-8'
         result = res.json()
         return result['choices'][0]['message']['content']
@@ -144,6 +146,8 @@ def translate_text(text, model="gpt-4", target_language="Chinese (Simplified)", 
         return text
 
 def deepseek(model,text,target_language="Chinese (Simplified)", source_language="[Detect language automatically]"):
+    import requests
+
     url = "https://openai-forward-api.topwidgets.cn/v1/chat/completions/stream"
     # payload = "{\"model\":\"deepseek-" + model + "\",\"messages\":[{\"role\":\"user\",\"content\":\"" + text + "\"}]}"
     data = {
@@ -178,7 +182,7 @@ def deepseek(model,text,target_language="Chinese (Simplified)", source_language=
     }
     
     # 使用stream=True参数来启用流式传输
-    response = requests.request("POST", url, json=data, headers=headers, stream=True)
+    response = requests.request("POST", url, json=data, headers=headers, stream=True, timeout=60)
 
     # 处理流式响应
     full_content = ""
@@ -234,8 +238,9 @@ class TranslatorApp:
     def __init__(self, root):
         # 应用主题
         self.root = root
-        self.style = ttkthemes.ThemedStyle(root)
-        self.style.set_theme("arc")  # 使用现代化主题
+        self.style = ttk.Style(root)
+        available_themes = set(self.style.theme_names())
+        self.style.theme_use("vista" if "vista" in available_themes else "clam")
         
         # 设置应用图标
         self.root.title("AI翻译助手")
@@ -252,12 +257,12 @@ class TranslatorApp:
         # 加载和设置图标
         try:
             # 尝试加载ICO格式图标
-            icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_icon.ico")
+            icon_path = resource_path("app_icon.ico")
             if os.path.exists(icon_path):
                 self.root.iconbitmap(icon_path)
             
             # 加载SVG图标作为标题图标
-            svg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "translate_icon.svg")
+            svg_path = resource_path("translate_icon.svg")
             if os.path.exists(svg_path):
                 # 这里我们不直接使用SVG，而是在界面中显示它
                 pass
@@ -323,7 +328,7 @@ class TranslatorApp:
         self.model_var = tk.StringVar(value="gpt-4o")
         self.model_combo = ttk.Combobox(model_frame, textvariable=self.model_var, state="readonly", width=15, 
                                        font=("Microsoft YaHei UI", 10))
-        self.model_combo["values"] = ("gpt-4.1", "gpt-4o", "gpt-4o-mini", "deepseek-r1", "deepseek-v3")
+        self.model_combo["values"] = ("gpt-4", "gpt-4o", "gpt-4o-mini", "deepseek-r1", "deepseek-v3")
         self.model_combo.pack(padx=15, pady=12, fill=tk.X)
         self.model_combo.current(1)
         
@@ -495,45 +500,49 @@ class TranslatorApp:
             self.status_indicator.config(foreground="#ff7675")  # 红色表示错误
             return
         
-        # 更新状态指示器为黄色（处理中）
-        self.status_indicator.config(foreground="#fdcb6e")
-        
         selected_model = self.model_var.get()
-        target_language = LANGUAGE_MAP[self.language_var.get()]
-        
-        # 处理源语言
-        source_language = self.source_language_var.get()
-        source_language = LANGUAGE_MAP[source_language]
-        
-        self.status_var.set(f"正在使用{selected_model}从{self.source_language_var.get()}翻译到{self.language_var.get()}...")
-        self.root.update()
-        
-        # 添加进度动画效果
-        self.translate_button.config(state=tk.DISABLED)  # 禁用按钮防止重复点击
-        
+        source_lang_display = self.source_language_var.get()
+        target_lang_display = self.language_var.get()
+        source_language = LANGUAGE_MAP[source_lang_display]
+        target_language = LANGUAGE_MAP[target_lang_display]
+
+        self.status_indicator.config(foreground="#fdcb6e")
+        self.status_var.set(f"正在使用{selected_model}从{source_lang_display}翻译到{target_lang_display}...")
+        self.translate_button.config(state=tk.DISABLED)
+        self.output_text.delete("1.0", tk.END)
+        self.output_text.insert("1.0", "翻译中，请稍候...")
+
+        threading.Thread(
+            target=self._translate_in_background,
+            args=(input_text, selected_model, target_language, source_language, source_lang_display, target_lang_display),
+            daemon=True,
+        ).start()
+
+    def _translate_in_background(self, input_text, selected_model, target_language, source_language, source_lang_display, target_lang_display):
         try:
-            # 模拟进度动画
-            self.output_text.delete("1.0", tk.END)
-            self.output_text.insert("1.0", "翻译中，请稍候...")
-            self.root.update()
-            
-            # 执行翻译
-            translated_text = translate_text(input_text, model=selected_model, target_language=target_language, source_language=source_language)
-            
-            # 显示结果
-            self.output_text.delete("1.0", tk.END)
-            self.output_text.insert("1.0", translated_text)
-            
-            # 更新状态为成功
-            source_lang_display = "自动检测" if self.source_language_var.get() == "自动检测" else self.source_language_var.get()
-            self.status_var.set(f"使用{selected_model}从{source_lang_display}翻译到{self.language_var.get()}完成")
-            self.status_indicator.config(foreground="#00b894")  # 绿色表示成功
+            translated_text = translate_text(
+                input_text,
+                model=selected_model,
+                target_language=target_language,
+                source_language=source_language,
+            )
+            self.root.after(
+                0,
+                self._finish_translation,
+                translated_text,
+                f"使用{selected_model}从{source_lang_display}翻译到{target_lang_display}完成",
+                False,
+            )
         except Exception as e:
-            self.output_text.delete("1.0", tk.END)
-            self.status_var.set(f"翻译出错: {str(e)}")
-            self.status_indicator.config(foreground="#ff7675")  # 红色表示错误
-        finally:
-            self.translate_button.config(state=tk.NORMAL)  # 恢复按钮状态
+            self.root.after(0, self._finish_translation, "", f"翻译出错: {str(e)}", True)
+
+    def _finish_translation(self, translated_text, status_text, has_error):
+        self.output_text.delete("1.0", tk.END)
+        if translated_text:
+            self.output_text.insert("1.0", translated_text)
+        self.status_var.set(status_text)
+        self.status_indicator.config(foreground="#ff7675" if has_error else "#00b894")
+        self.translate_button.config(state=tk.NORMAL)
     
     def clear(self):
         # 添加简单的清空动画效果
@@ -656,7 +665,7 @@ def main():
     
     # 创建并运行UI
     root = tk.Tk()
-    app = TranslatorApp(root)
+    TranslatorApp(root)
     root.mainloop()
 
 if __name__ == "__main__":
