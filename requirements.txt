@@ -1,0 +1,7 @@
+requests
+mss
+pillow
+numpy
+rapidocr
+onnxruntime
+pyinstaller

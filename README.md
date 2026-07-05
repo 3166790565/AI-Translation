@@ -1,6 +1,6 @@
 # AI 翻译助手
 
-一个基于 Tkinter 的桌面翻译工具，支持多语言选择、多模型翻译、复制结果和本地打包为 Windows 可执行程序。
+一个基于 Tkinter 的桌面翻译工具，支持多语言选择、多模型翻译、截图翻译、复制结果和本地打包为 Windows 可执行程序。
 
 ## 功能
 
@@ -13,6 +13,8 @@
   - `deepseek-r1`
   - `deepseek-v3`
 - 翻译任务在后台线程执行，翻译过程中窗口不会卡死。
+- 支持截图翻译：全局快捷键默认 `Alt+D`，先截图冻结画面，再拖选区域 OCR 并原位显示译文。
+- 截图翻译可在主界面开关，快捷键可修改并自动保存。
 - 支持清空输入、交换语言、复制翻译结果。
 - 支持 PyInstaller 打包为 Windows 桌面程序。
 
@@ -20,10 +22,14 @@
 
 ```text
 .
-├── main.py          # 应用入口、UI 和翻译逻辑
-├── main.spec        # PyInstaller 单文件打包配置
-├── 编译指南.md      # 打包说明
-├── app_icon.ico     # 应用图标，本地资源文件
+├── main.py              # 应用入口、主窗口 UI 和文本翻译逻辑
+├── screen_translate.py  # 截图、覆盖层、OCR 和原位渲染
+├── hotkey_manager.py    # Windows 全局快捷键注册
+├── app_settings.py      # 用户设置读写
+├── requirements.txt     # 运行和打包依赖
+├── main.spec            # PyInstaller 单文件打包配置
+├── 编译指南.md          # 打包说明
+├── app_icon.ico         # 应用图标，本地资源文件
 └── translate_icon.svg
 ```
 
@@ -36,10 +42,14 @@
 依赖：
 
 ```bash
-pip install requests pyinstaller
+pip install -r requirements.txt
 ```
 
-`tkinter` 通常随 Python 一起安装，不需要单独安装。
+主要新增依赖：
+
+- `mss`：快速截取全屏和多显示器虚拟屏幕。
+- `pillow`：把截图接入 Tkinter 覆盖层。
+- `rapidocr` + `onnxruntime`：离线 OCR，返回文字内容和位置。
 
 ## 本地运行
 
@@ -48,6 +58,22 @@ pip install requests pyinstaller
 ```bash
 python main.py
 ```
+
+## 截图翻译
+
+默认开启截图翻译，全局快捷键为 `Alt+D`，可以在主界面修改并保存。
+
+```text
+按 Alt+D
+  → 程序立刻截取当前屏幕
+  → 用截图覆盖全屏，表现为画面暂停
+  → 拖动鼠标选择翻译区域
+  → OCR 识别选区内文字块和坐标
+  → 分别翻译后在原文字位置遮罩并显示译文
+  → 按 Esc 退出
+```
+
+截图翻译会复用主界面当前选择的模型、源语言和目标语言。首次使用 OCR 时需要加载模型，可能会慢几秒。
 
 ## 打包为 EXE
 
@@ -81,7 +107,8 @@ dist/main.exe
 
 - 启动阶段只加载 UI 必需模块。
 - `requests` 改为点击“翻译”后才按需加载。
-- 移除了未使用的 `PIL`、`ttkthemes` 等重依赖。
+- OCR、截图和图像处理模块在触发截图翻译时才加载，避免拖慢普通文本翻译启动。
+- 移除了未使用的 `ttkthemes` 等重依赖。
 - 使用 Tk 内置 `ttk.Style`，减少第三方主题包加载成本。
 - 打包配置使用单文件模式，方便只分发一个 exe；启动阶段仍尽量减少无关依赖加载。
 
@@ -103,6 +130,8 @@ Tkinter 的 UI 必须运行在主线程。网络请求如果直接在按钮回�
 ## 注意事项
 
 - 翻译接口依赖网络，请确保网络可用。
+- 截图翻译的 OCR 在本机离线执行，但翻译文本仍依赖网络接口。
+- 快捷键设置保存在 `%APPDATA%/AI翻译助手/settings.json`。
 - 网络请求设置了超时时间，接口长时间无响应时会自动结束等待。
 - `app_icon.ico` 和 `translate_icon.svg` 是打包资源，打包前请确认文件存在。
 - 当前 `.gitignore` 忽略了图标资源和打包产物；如果需要团队协作，建议将图标资源纳入版本管理，或在文档中明确资源获取方式。

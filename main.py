@@ -6,6 +6,17 @@ import os
 import sys
 from tkinter import font as tkfont
 import json
+import re
+
+from app_settings import (
+    AppSettings,
+    SCREEN_TRANSLATE_FONT_OFFSET_MAX,
+    SCREEN_TRANSLATE_FONT_OFFSET_MIN,
+    load_settings,
+    save_settings,
+)
+from hotkey_manager import GlobalHotkey, HotkeyError
+from screen_translate import ScreenTranslator, enable_dpi_awareness
 
 # 全局语言映射表，方便后续增加语言
 LANGUAGE_MAP = {
@@ -103,15 +114,73 @@ def resource_path(relative_path):
     return os.path.join(base_path, relative_path)
 
 
-def translate_text(text, model="gpt-4", target_language="Chinese (Simplified)", source_language="[Detect language automatically]"):
+_TRANSLATION_LABEL_RE = re.compile(
+    r"^\s*(?:翻译|译文|结果|答案|输出|翻译结果|translation|translated text|answer|result|output|chinese|simplified chinese|chinese\s*\(simplified\)|中文|简体中文|中文（简体）)\s*[:：]\s*",
+    re.IGNORECASE,
+)
+
+
+def build_translation_prompt(
+    text,
+    target_language="Chinese (Simplified)",
+    source_language="[Detect language automatically]",
+    target_language_display=None,
+    source_language_display=None,
+):
+    target_name = target_language_display or target_language
+    source_name = source_language_display or source_language
+    return f"""你是一个严格的翻译引擎，只负责把输入文本翻译成指定目标语言。
+
+目标语言：{target_name} / {target_language}
+源语言：{source_name} / {source_language}
+
+待翻译文本：
+{text}
+
+硬性规则：
+1. 最终输出必须是目标语言，不要擅自改成英文或其他语言。
+2. 如果输入已经是目标语言，只返回整理后的原文，不要翻译成其他语言。
+3. 只输出译文本身，不要解释、不要 Markdown、不要引号。
+4. 禁止输出“翻译：”“译文：”“Translation:”等任何标签或冒号前缀。
+5. 保留数字、符号、专有名词和原文语气。"""
+
+
+def clean_translation_result(text):
+    result = str(text or "").strip()
+    if result.startswith("```"):
+        result = re.sub(r"^```\w*\s*", "", result)
+        result = re.sub(r"\s*```$", "", result).strip()
+
+    for _ in range(3):
+        cleaned = _TRANSLATION_LABEL_RE.sub("", result).strip()
+        if cleaned == result:
+            break
+        result = cleaned
+
+    quote_pairs = {"\"": "\"", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"}
+    if len(result) >= 2 and quote_pairs.get(result[0]) == result[-1]:
+        result = result[1:-1].strip()
+    return result
+
+
+def translate_text(
+    text,
+    model="gpt-4",
+    target_language="Chinese (Simplified)",
+    source_language="[Detect language automatically]",
+    target_language_display=None,
+    source_language_display=None,
+):
     if "deepseek" in model:
-        # 调用deepl翻译
-        result, _sikao = deepseek(model,text,target_language, source_language)
-        if "r1" in model:
-            #data = f"思考：\n{sikao}\n\n回答：\n{result}"
-            return result
-        else:
-            return result
+        result, _sikao = deepseek(
+            model,
+            text,
+            target_language,
+            source_language,
+            target_language_display=target_language_display,
+            source_language_display=source_language_display,
+        )
+        return clean_translation_result(result)
 
     import requests
     
@@ -125,14 +194,23 @@ def translate_text(text, model="gpt-4", target_language="Chinese (Simplified)", 
         "Accept-Language": "zh-CN,zh-Hans;q=0.9",
         "Air-User-Id": "49CE3053-FC0C-4FB0-9F6F-141EF7CA5DE8"
     }
+    prompt = build_translation_prompt(
+        text,
+        target_language=target_language,
+        source_language=source_language,
+        target_language_display=target_language_display,
+        source_language_display=source_language_display,
+    )
     data = {
         "model": model,
         "top_p": 0.3,
-        "messages": [{
-            "role": "user",
-            "content": f"How would a {target_language} speaker say, \"{text}\", a suggested word/phrase from {source_language}. Ensure the context, meaning and tone of the entire suggested word/phrase, each word, is matched in {target_language}. Your entire output is strictly the suggested translation of the word/phrase in {target_language} only. Strictly, do not suggest a {source_language} word/phrase in your output."
-        }],
-        "temperature": 0.3,
+        "messages": [
+            {
+                "role": "user",
+                "content": prompt,
+            }
+        ],
+        "temperature": 0.1,
         "stream": False
     }
 
@@ -140,26 +218,38 @@ def translate_text(text, model="gpt-4", target_language="Chinese (Simplified)", 
         res = requests.post(url, headers=headers, json=data, timeout=60)
         res.encoding = 'utf-8'
         result = res.json()
-        return result['choices'][0]['message']['content']
+        return clean_translation_result(result['choices'][0]['message']['content'])
     except Exception as e:
         logging.warning(f'翻译失败: {str(e)}')
         return text
 
-def deepseek(model,text,target_language="Chinese (Simplified)", source_language="[Detect language automatically]"):
+def deepseek(
+    model,
+    text,
+    target_language="Chinese (Simplified)",
+    source_language="[Detect language automatically]",
+    target_language_display=None,
+    source_language_display=None,
+):
     import requests
 
     url = "https://openai-forward-api.topwidgets.cn/v1/chat/completions/stream"
-    # payload = "{\"model\":\"deepseek-" + model + "\",\"messages\":[{\"role\":\"user\",\"content\":\"" + text + "\"}]}"
+    prompt = build_translation_prompt(
+        text,
+        target_language=target_language,
+        source_language=source_language,
+        target_language_display=target_language_display,
+        source_language_display=source_language_display,
+    )
     data = {
         'model': model,
         'messages': [
             {
                 'role': 'user',
-                'content': f'一个说{target_language}的人会怎么说"{text}"，这是一个从{source_language}建议的词/短语。请确保整个建议的词/短语，每个词的上下文，含义和语气都在{target_language}中得到匹配。你的整个输出严格地只是该词/短语在{target_language}的建议翻译。严格地说，不要在你的输出中建议一个{source_language}的词/短语。'
+                'content': prompt,
             }
         ]
     }
-    print(data)
     # 使用原始请求中的时间戳和签名
     headers = {
         'Content-Type': "application/json",
@@ -241,6 +331,9 @@ class TranslatorApp:
         self.style = ttk.Style(root)
         available_themes = set(self.style.theme_names())
         self.style.theme_use("vista" if "vista" in available_themes else "clam")
+        self.app_settings = load_settings()
+        self.hotkey_manager = None
+        self.screen_translator = None
         
         # 设置应用图标
         self.root.title("AI翻译助手")
@@ -309,7 +402,7 @@ class TranslatorApp:
         title_label.pack(side=tk.LEFT, pady=10)
         
         # 添加版本标签
-        version_label = ttk.Label(title_frame, text="v2.1", background=self.bg_color1, foreground="#666666", font=("Microsoft YaHei UI", 10))
+        version_label = ttk.Label(title_frame, text="v2.2", background=self.bg_color1, foreground="#666666", font=("Microsoft YaHei UI", 10))
         version_label.pack(side=tk.RIGHT, pady=10, padx=5)
         
         # 控制区域框架 - 现代化卡片式设计
@@ -367,6 +460,86 @@ class TranslatorApp:
         # 添加目标语言说明标签
         lang_desc = ttk.Label(language_frame, text="选择目标翻译语言", foreground="#666666", font=("Microsoft YaHei UI", 9))
         lang_desc.pack(padx=15, pady=(0, 10), anchor=tk.W)
+        
+        # 截图翻译设置区域
+        screen_translate_frame = ttk.LabelFrame(main_frame, text="截图翻译")
+        screen_translate_frame.pack(fill=tk.X, pady=(0, 15))
+        screen_translate_frame.columnconfigure(2, weight=1)
+
+        self.screen_translate_enabled_var = tk.BooleanVar(value=self.app_settings.screen_translate_enabled)
+        self.screen_translate_hotkey_var = tk.StringVar(value=self.app_settings.screen_translate_hotkey)
+        self.screen_translate_font_offset_var = tk.StringVar(
+            value=str(self.app_settings.screen_translate_font_size_offset)
+        )
+
+        self.screen_translate_check = ttk.Checkbutton(
+            screen_translate_frame,
+            text="启用截图翻译",
+            variable=self.screen_translate_enabled_var,
+            command=self.on_screen_translate_setting_changed,
+        )
+        self.screen_translate_check.grid(row=0, column=0, padx=15, pady=12, sticky="w")
+
+        ttk.Label(screen_translate_frame, text="快捷键").grid(row=0, column=1, padx=(0, 8), pady=12, sticky="e")
+        self.screen_translate_hotkey_entry = ttk.Entry(
+            screen_translate_frame,
+            textvariable=self.screen_translate_hotkey_var,
+            width=18,
+            font=("Microsoft YaHei UI", 10),
+        )
+        self.screen_translate_hotkey_entry.grid(row=0, column=2, padx=(0, 8), pady=12, sticky="ew")
+
+        self.save_hotkey_button = ttk.Button(
+            screen_translate_frame,
+            text="保存设置",
+            command=self.on_screen_translate_setting_changed,
+            style="Secondary.TButton",
+        )
+        self.save_hotkey_button.grid(row=0, column=3, padx=(0, 8), pady=12)
+
+        self.start_screen_translate_button = ttk.Button(
+            screen_translate_frame,
+            text="立即截图翻译",
+            command=self.trigger_screen_translate,
+            style="Accent.TButton",
+        )
+        self.start_screen_translate_button.grid(row=0, column=4, padx=(0, 15), pady=12)
+
+        ttk.Label(screen_translate_frame, text="译文字号补偿").grid(
+            row=1,
+            column=0,
+            padx=15,
+            pady=(0, 10),
+            sticky="w",
+        )
+        self.screen_translate_font_offset_spin = ttk.Spinbox(
+            screen_translate_frame,
+            from_=SCREEN_TRANSLATE_FONT_OFFSET_MIN,
+            to=SCREEN_TRANSLATE_FONT_OFFSET_MAX,
+            increment=1,
+            textvariable=self.screen_translate_font_offset_var,
+            width=8,
+            command=self.on_screen_translate_setting_changed,
+        )
+        self.screen_translate_font_offset_spin.grid(row=1, column=1, padx=(0, 8), pady=(0, 10), sticky="w")
+        self.screen_translate_font_offset_spin.bind("<Return>", lambda _event: self.on_screen_translate_setting_changed())
+        self.screen_translate_font_offset_spin.bind("<FocusOut>", lambda _event: self.on_screen_translate_setting_changed())
+
+        font_offset_desc = ttk.Label(
+            screen_translate_frame,
+            text="自动识别原文字号后再加这个数；默认 +4，可填负数",
+            foreground="#666666",
+            font=("Microsoft YaHei UI", 9),
+        )
+        font_offset_desc.grid(row=1, column=2, columnspan=3, padx=(0, 15), pady=(0, 10), sticky="w")
+
+        screen_translate_desc = ttk.Label(
+            screen_translate_frame,
+            text="默认 Alt+D；先冻结当前画面，再拖选区域；Esc 退出",
+            foreground="#666666",
+            font=("Microsoft YaHei UI", 9),
+        )
+        screen_translate_desc.grid(row=2, column=0, columnspan=5, padx=15, pady=(0, 12), sticky="w")
         
         # 输入区域 - 添加圆角和阴影效果
         input_frame = ttk.LabelFrame(main_frame, text="输入文本")
@@ -492,6 +665,107 @@ class TranslatorApp:
             foreground="#333333"  # 深色文字
         )
         status_bar.pack(fill=tk.X, side=tk.LEFT)
+
+        self.screen_translator = ScreenTranslator(
+            self.root,
+            translate_text,
+            self.get_screen_translate_context,
+            self.set_status,
+        )
+        self.hotkey_manager = GlobalHotkey(
+            callback=lambda: self.root.after(0, self.trigger_screen_translate),
+            on_error=lambda message: self.root.after(0, self.handle_hotkey_error, message),
+        )
+        self.apply_screen_translate_settings(initial=True)
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+    
+    def set_status(self, message, has_error=False, busy=False):
+        self.status_var.set(message)
+        if has_error:
+            color = "#ff7675"
+        elif busy:
+            color = "#fdcb6e"
+        else:
+            color = "#00b894"
+        self.status_indicator.config(foreground=color)
+
+    def get_screen_translate_context(self):
+        source_lang_display = self.source_language_var.get()
+        target_lang_display = self.language_var.get()
+        return {
+            "model": self.model_var.get(),
+            "source_language": LANGUAGE_MAP[source_lang_display],
+            "target_language": LANGUAGE_MAP[target_lang_display],
+            "source_language_display": source_lang_display,
+            "target_language_display": target_lang_display,
+            "font_size_offset": self.app_settings.screen_translate_font_size_offset,
+        }
+
+    def _read_screen_translate_font_offset(self):
+        raw_value = self.screen_translate_font_offset_var.get().strip()
+        try:
+            offset = int(raw_value)
+        except ValueError:
+            self.set_status("译文字号补偿必须是整数", has_error=True)
+            return None
+        offset = max(SCREEN_TRANSLATE_FONT_OFFSET_MIN, min(SCREEN_TRANSLATE_FONT_OFFSET_MAX, offset))
+        self.screen_translate_font_offset_var.set(str(offset))
+        return offset
+
+    def on_screen_translate_setting_changed(self):
+        self.apply_screen_translate_settings(initial=False)
+
+    def apply_screen_translate_settings(self, initial=False):
+        hotkey = self.screen_translate_hotkey_var.get().strip().lower() or "alt+d"
+        enabled = bool(self.screen_translate_enabled_var.get())
+        font_size_offset = self._read_screen_translate_font_offset()
+        if font_size_offset is None:
+            return
+        self.screen_translate_hotkey_var.set(hotkey)
+        self.app_settings = AppSettings(
+            screen_translate_enabled=enabled,
+            screen_translate_hotkey=hotkey,
+            screen_translate_font_size_offset=font_size_offset,
+        )
+        try:
+            if self.hotkey_manager:
+                self.hotkey_manager.update(hotkey, enabled)
+            save_settings(self.app_settings)
+        except HotkeyError as exc:
+            self.screen_translate_enabled_var.set(False)
+            self.app_settings.screen_translate_enabled = False
+            save_settings(self.app_settings)
+            self.set_status(f"截图翻译快捷键无效：{exc}", has_error=True)
+            return
+
+        if initial:
+            if enabled:
+                self.set_status(f"就绪，截图翻译快捷键：{hotkey.upper()}")
+            return
+        if enabled:
+            self.set_status(f"截图翻译已启用：{hotkey.upper()}")
+        else:
+            self.set_status("截图翻译已关闭")
+
+    def handle_hotkey_error(self, message):
+        self.screen_translate_enabled_var.set(False)
+        self.app_settings.screen_translate_enabled = False
+        save_settings(self.app_settings)
+        self.set_status(message, has_error=True)
+
+    def trigger_screen_translate(self):
+        if not self.screen_translate_enabled_var.get():
+            self.set_status("截图翻译未启用", has_error=True)
+            return
+        if self.screen_translator:
+            self.screen_translator.start()
+
+    def on_close(self):
+        if self.hotkey_manager:
+            self.hotkey_manager.stop()
+        if self.screen_translator:
+            self.screen_translator.close()
+        self.root.destroy()
     
     def translate(self):
         input_text = self.input_text.get("1.0", tk.END).strip()
@@ -525,6 +799,8 @@ class TranslatorApp:
                 model=selected_model,
                 target_language=target_language,
                 source_language=source_language,
+                target_language_display=target_lang_display,
+                source_language_display=source_lang_display,
             )
             self.root.after(
                 0,
@@ -637,8 +913,16 @@ class TranslatorApp:
 
 7. 使用"清空"按钮可以清除输入和输出内容
 
+8. 截图翻译：
+   - 勾选"启用截图翻译"后，可使用默认快捷键 Alt+D
+   - 快捷键和译文字号补偿可在主界面修改并保存
+   - 触发后画面会冻结，拖动选择要翻译的区域
+   - 识别完成后会在原文字位置显示译文
+   - 按 Esc 可随时退出截图翻译
+
 注意事项：
 - 翻译过程需要网络连接
+- 截图翻译首次使用会加载 OCR 引擎，可能需要几秒
 - 较长文本的翻译可能需要更多时间
 - 如遇到翻译错误，请检查网络连接
 - 使用"交换语言"按钮可快速切换源语言和目标语言
@@ -662,6 +946,8 @@ def main():
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
+    
+    enable_dpi_awareness()
     
     # 创建并运行UI
     root = tk.Tk()

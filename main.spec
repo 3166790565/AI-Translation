@@ -1,21 +1,52 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
+rapidocr_datas = collect_data_files('rapidocr')
+onnxruntime_datas = collect_data_files('onnxruntime')
+resource_datas = [
+    (name, '.')
+    for name in ('app_icon.ico', 'translate_icon.svg')
+    if os.path.exists(name)
+]
+icon_file = ['app_icon.ico'] if os.path.exists('app_icon.ico') else None
 
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
-    datas=[
-        ('app_icon.ico', '.'),
-        ('translate_icon.svg', '.'),
+    binaries=collect_dynamic_libs('onnxruntime'),
+    datas=resource_datas + rapidocr_datas + onnxruntime_datas,
+    hiddenimports=[
+        'mss',
+        'numpy',
+        'PIL.Image',
+        'PIL.ImageTk',
+        'rapidocr',
+        'onnxruntime',
     ],
-    hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        'PIL',
         'ttkthemes',
+        'tensorflow',
+        'tensorflow-plugins',
+        'keras',
+        'torch',
+        'torchvision',
+        'torchaudio',
+        'transformers',
+        'paddle',
+        'paddleocr',
+        'openvino',
+        'tensorrt',
+        'cuda',
+        'onnx',
+        'IPython',
+        'jedi',
+        'notebook',
+        'matplotlib',
     ],
     noarchive=False,
     optimize=1,
@@ -42,5 +73,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['app_icon.ico'],
+    icon=icon_file,
 )
